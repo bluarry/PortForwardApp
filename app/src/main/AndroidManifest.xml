@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.elixsr.portforwarder">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
@@ -17,6 +18,7 @@
         android:theme="@style/AppTheme.NoActionBar">
         <activity
             android:name=".ui.MainActivity"
+            android:exported="true"
             android:label="@string/app_tag">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -75,10 +77,12 @@
         <service
             android:name=".forwarding.ForwardingService"
             android:exported="false"
+            android:stopWithTask="false"
             android:label="Forwarding Service" />
 
         <receiver
             android:name=".forwarding.StartForwardingServiceAtBootReceiver"
+            android:exported="false"
             android:label="StartForwardingServiceAtBootReceiver">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />

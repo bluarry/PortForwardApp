@@ -15,6 +15,10 @@
         <CheckBoxPreference
             android:key="@string/pref_start_on_boot"
             android:title="@string/pref_start_on_boot_text" />
+        <Preference
+            android:key="pref_forwarding_battery_optimization"
+            android:title="@string/pref_forwarding_battery_optimization_title"
+            android:summary="@string/pref_forwarding_battery_optimization_summary" />
     </PreferenceCategory>
     <PreferenceCategory
         android:key="pref_import_export_category"

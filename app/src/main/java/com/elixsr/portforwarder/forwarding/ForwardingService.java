@@ -18,18 +18,26 @@
 
 package com.elixsr.portforwarder.forwarding;
 
-import android.app.IntentService;
+import android.app.AlarmManager;
 import android.app.Notification;
+import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
 import android.os.PowerManager;
-import android.support.v4.app.NotificationCompat;
-import android.support.v4.app.TaskStackBuilder;
-import android.support.v4.content.ContextCompat;
-import android.support.v4.content.LocalBroadcastManager;
+import android.os.SystemClock;
 import android.util.Log;
+
+import androidx.core.app.NotificationCompat;
+import androidx.core.app.TaskStackBuilder;
+import androidx.core.content.ContextCompat;
+import androidx.localbroadcastmanager.content.LocalBroadcastManager;
 
 import java.net.Inet4Address;
 import java.net.InetAddress;
@@ -38,7 +46,6 @@ import java.net.NetworkInterface;
 import java.net.SocketException;
 import java.util.ArrayList;
 import java.util.Enumeration;
-import java.util.LinkedList;
 import java.util.List;
 import java.util.concurrent.CompletionService;
 import java.util.concurrent.ExecutionException;
@@ -59,13 +66,13 @@ import com.google.android.gms.analytics.HitBuilders;
 import com.google.android.gms.analytics.Tracker;
 
 /**
- * The {@link ForwardingService} class acts as a controller of all all forwarding.
+ * The {@link ForwardingService} class manages forwarding independently of the activity.
  * <p>
  * The class is responsible for starting forwarding for all rules found within the SQLite database.
  * <p>
- * The class creates a new thread for each Forwarding rule.
+ * Each configured protocol runs on its own worker thread.
  */
-public class ForwardingService extends IntentService {
+public class ForwardingService extends Service {
 
     // Defines a custom Intent action
     public static final String BROADCAST_ACTION =
@@ -81,189 +88,243 @@ public class ForwardingService extends IntentService {
     public static final String PORT_FORWARD_SERVICE_ERROR_MESSAGE =
             "com.elixsr.portforwarder.forwarding.ForwardingService.PORT_FORWARD_ERROR_MESSAGE";
 
-    private static final String PORT_FORWARD_SERVICE_WAKE_LOCK_TAG = "PortForwardServiceWakeLockTag";
+    private static final String PORT_FORWARD_SERVICE_WAKE_LOCK_TAG = "PortForwardApp:Forwarding";
 
     private static final String TAG = "ForwardingService";
 
     private static final String CATEGORY_FORWARDING = "Forwarding";
 
     private static final int NOTIFICATION_ID = 1;
+    private static final String NOTIFICATION_CHANNEL_ID = "forwarding";
+    private static final String ACTION_CHECK = "com.elixsr.portforwarder.action.CHECK_FORWARDING";
+    private static final String ACTION_STOP = "com.elixsr.portforwarder.action.STOP_FORWARDING";
+    private static final String PREFS_NAME = "forwarding_service";
+    private static final String PREF_REQUESTED = "requested";
+    private static final int HEARTBEAT_REQUEST_CODE = 0;
+    private static final int BACKUP_REQUEST_CODE = 1;
+    private static final int FIRST_RETRY_REQUEST_CODE = 2;
+    private static final long CHECK_INTERVAL_MS = TimeUnit.MINUTES.toMillis(1);
+    private static final int[] RECOVERY_DELAYS_SECONDS = {15, 60, 180};
     private static final String ACTION_START_FORWARDING = "Start - Java NIO";
-    private static final String LABEL_FORWARDING_TYPE = "";
     private static final String ACTION_STOP_FORWARDING = "Stop - Java NIO";
 
-    private String status = "Test";
-
-    private boolean runService = false;
-
-    //change the magic number
-    private ExecutorService executorService;
-
-    //wake lock
+    // Run the previous session's cleanup before the next session tries to bind.
+    private static final ExecutorService FORWARDING_COORDINATOR = Executors.newSingleThreadExecutor();
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private Future<?> forwardingTask;
     private PowerManager.WakeLock wakeLock;
     private Tracker tracker;
 
-    /**
-     * Default constructor for {@link ForwardingService}.#
-     * <p>
-     * Creates a new instance of ForwardingService and initialises an {@link ExecutorService}
-     * with a fixed thread pool of 30 threads.
-     */
-    public ForwardingService() {
-        super(TAG);
-        executorService = Executors.newFixedThreadPool(30);
+    public static void startForwarding(Context context) {
+        forwardingPreferences(context).edit().putBoolean(PREF_REQUESTED, true).apply();
+        try {
+            ContextCompat.startForegroundService(context, new Intent(context, ForwardingService.class));
+        } catch (RuntimeException e) {
+            clearForwardingRequest(context);
+            throw e;
+        }
     }
 
-    public ForwardingService(ExecutorService executorService) {
-        super(TAG);
-        this.executorService = executorService;
+    public static void stopForwarding(Context context) {
+        clearForwardingRequest(context);
+        context.stopService(new Intent(context, ForwardingService.class));
+    }
+
+    private static SharedPreferences forwardingPreferences(Context context) {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+    }
+
+    private boolean isForwardingRequested() {
+        return forwardingPreferences(this).getBoolean(PREF_REQUESTED, false);
+    }
+
+    private static PendingIntent watchdogIntent(Context context, int requestCode, int flags) {
+        Intent intent = new Intent(context, ForwardingService.class).setAction(ACTION_CHECK);
+        return PendingIntent.getForegroundService(context, requestCode, intent,
+                flags | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    private static void clearForwardingRequest(Context context) {
+        forwardingPreferences(context).edit().putBoolean(PREF_REQUESTED, false).apply();
+        cancelWatchdog(context, HEARTBEAT_REQUEST_CODE);
+        cancelWatchdog(context, BACKUP_REQUEST_CODE);
+        cancelRecoveryChecks(context);
+    }
+
+    private static void cancelRecoveryChecks(Context context) {
+        for (int i = 0; i < RECOVERY_DELAYS_SECONDS.length; i++) {
+            cancelWatchdog(context, FIRST_RETRY_REQUEST_CODE + i);
+        }
+    }
+
+    private static void cancelWatchdog(Context context, int requestCode) {
+        PendingIntent pending = watchdogIntent(context, requestCode, PendingIntent.FLAG_NO_CREATE);
+        if (pending != null) {
+            context.getSystemService(AlarmManager.class).cancel(pending);
+            pending.cancel();
+        }
+    }
+
+    private void scheduleWatchdog(int requestCode, long delayMillis, boolean exact) {
+        PendingIntent pending = watchdogIntent(this, requestCode, PendingIntent.FLAG_UPDATE_CURRENT);
+        AlarmManager alarms = getSystemService(AlarmManager.class);
+        long triggerAt = SystemClock.elapsedRealtime() + delayMillis;
+        if (exact) {
+            try {
+                alarms.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pending);
+                return;
+            } catch (SecurityException e) {
+                Log.d(TAG, "Exact alarms unavailable. Using an inexact recovery alarm.");
+            }
+        }
+        try {
+            alarms.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pending);
+        } catch (SecurityException e) {
+            Log.w(TAG, "System blocked the forwarding recovery alarm.", e);
+        }
+    }
+
+    private void scheduleRecoveryChecks(long firstDelaySeconds) {
+        if (isForwardingRequested()) {
+            scheduleWatchdog(HEARTBEAT_REQUEST_CODE, TimeUnit.SECONDS.toMillis(firstDelaySeconds), true);
+            for (int i = 0; i < RECOVERY_DELAYS_SECONDS.length; i++) {
+                scheduleWatchdog(FIRST_RETRY_REQUEST_CODE + i,
+                        TimeUnit.SECONDS.toMillis(RECOVERY_DELAYS_SECONDS[i]), false);
+            }
+        }
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
     }
 
     @Override
     public void onCreate() {
         super.onCreate();
 
-        /*
-        Sourced from: https://developer.android.com/intl/ja/training/scheduling/wakelock.html
-         */
-        PowerManager powerManager = (PowerManager) getSystemService(POWER_SERVICE);
-        wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,
-                PORT_FORWARD_SERVICE_WAKE_LOCK_TAG);
-        wakeLock.acquire();
-
-        tracker = ((FwdApplication) this.getApplication()).getDefaultTracker();
+        tracker = ((FwdApplication) getApplication()).getDefaultTracker();
     }
 
-    /**
-     * Starts forwarding based on rules found in database.
-     * <p>
-     * Acquires an instance of the Forwarding Manager to turn forwarding flag on.
-     * <p>
-     * Creates a list off callbacks for each forward thread, and handle exceptions as they come.
-     * <p>
-     * If an exception is thrown, the service immediately stops, and the #onDestroy method is
-     * called.
-     *
-     * @param intent
-     */
     @Override
-    protected void onHandleIntent(Intent intent) {
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && ACTION_STOP.equals(intent.getAction())) {
+            clearForwardingRequest(this);
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        if (forwardingTask == null) {
+            startForeground(NOTIFICATION_ID, buildForwardingNotification());
+        }
+        // The user may have stopped forwarding while an alarm was already being delivered.
+        if (!isForwardingRequested()) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
 
-        // Gets data from the incoming Intent
-//        String dataString = intent.getDataString();
+        cancelRecoveryChecks(this);
+        scheduleWatchdog(HEARTBEAT_REQUEST_CODE, CHECK_INTERVAL_MS, true);
+        scheduleWatchdog(BACKUP_REQUEST_CODE, CHECK_INTERVAL_MS * 3, true);
+        if (forwardingTask != null) {
+            return START_STICKY;
+        }
 
-        Log.i(TAG, "Ran the service");
+        PowerManager powerManager = getSystemService(PowerManager.class);
+        wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,
+                PORT_FORWARD_SERVICE_WAKE_LOCK_TAG);
+        wakeLock.setReferenceCounted(false);
+        wakeLock.acquire();
 
         ForwardingManager.getInstance().enableForwarding();
+        broadcastForwardingState();
+        forwardingTask = FORWARDING_COORDINATOR.submit(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    runForwarding();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                } catch (RuntimeException e) {
+                    Log.e(TAG, "Could not run port forwarding.", e);
+                    broadcastForwardingError(e.getMessage());
+                } finally {
+                    mainHandler.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (forwardingTask != null) {
+                                // A finished worker session (including an invalid rule) needs a new start from the user.
+                                clearForwardingRequest(ForwardingService.this);
+                                stopSelf();
+                            }
+                        }
+                    });
+                }
+            }
+        });
+        return START_STICKY;
+    }
 
-
-        runService = true;
-
-        /*
-         * Creates a new Intent containing a Uri object
-         * BROADCAST_ACTION is a custom Intent action
-         */
-        Intent localIntent =
-                new Intent(BROADCAST_ACTION)
-                        // Puts the status into the Intent
-                        .putExtra(PORT_FORWARD_SERVICE_STATE, ForwardingManager.getInstance().isEnabled());
-        // Broadcasts the Intent to receivers in this app.
-        LocalBroadcastManager.getInstance(this).sendBroadcast(localIntent);
-
-        showForwardingEnabledNotification();
-
-        //load the rules from the datastore
-        //TODO: inject the rules as extras
-        RuleDao ruleDao = new RuleDao(new RuleDbHelper(this));
-        List<RuleModel> ruleModels = ruleDao.getAllEnabledRuleModels();
-
+    private void runForwarding() throws InterruptedException {
+        RuleDbHelper dbHelper = new RuleDbHelper(this);
+        List<RuleModel> ruleModels;
+        try {
+            ruleModels = new RuleDao(dbHelper).getAllEnabledRuleModels();
+        } finally {
+            dbHelper.close();
+        }
         List<Forwarder> ruleModelForwarders = new ArrayList<>();
 
-        InetSocketAddress from;
-
-        Forwarder forwarder = null;
-
-        // how many futures there are to check
-        int remainingFutures = 0;
-
         for (RuleModel ruleModel : ruleModels) {
-
-            // Something has killed the runService, no point in looping anymore
-            if (!runService) {
-                break;
+            if (Thread.currentThread().isInterrupted()) {
+                return;
             }
 
             try {
-                from = generateFromIpUsingInterface(ruleModel.getFromInterfaceName(), ruleModel.getFromPort());
+                InetSocketAddress from = generateFromIpUsingInterface(
+                        ruleModel.getFromInterfaceName(), ruleModel.getFromPort());
 
-                if (ruleModel.isTcp() && runService) {
+                if (ruleModel.isTcp()) {
                     ruleModelForwarders.add(new TcpForwarder(from, ruleModel.getTarget(), ruleModel.getName()));
-                    remainingFutures++;
                 }
-
-                if (ruleModel.isUdp() && runService) {
+                if (ruleModel.isUdp()) {
                     ruleModelForwarders.add(new UdpForwarder(from, ruleModel.getTarget(), ruleModel.getName()));
-                    remainingFutures++;
                 }
-
             } catch (SocketException | ObjectNotFoundException e) {
                 Log.e(TAG, "Error generating IP Address for FROM interface with rule '" + ruleModel.getName() + "'", e);
-
-                // graceful UI Exception handling - broadcast this to ui - it will deal with display something to the user e.g. a Toast
-                localIntent =
-                        new Intent(BROADCAST_ACTION)
-                                // Puts the status into the Intent
-                                .putExtra(PORT_FORWARD_SERVICE_ERROR_MESSAGE, getString(R.string.start_rule_error_message) + " '" + ruleModel.getName() + "'");
-                // Broadcasts the Intent to receivers in this app.
-                LocalBroadcastManager.getInstance(this).sendBroadcast(localIntent);
+                broadcastForwardingError(getString(R.string.start_rule_error_message) + " '" + ruleModel.getName() + "'");
             }
         }
 
-        executorService = Executors.newFixedThreadPool(ruleModelForwarders.size());
-
-        /*
-         Sourced from: http://stackoverflow.com/questions/19348248/waiting-on-a-list-of-future
-         */
-        CompletionService<Void> completionService =
-                new ExecutorCompletionService<>(executorService);
-
-        for (Forwarder ruleForwarder: ruleModelForwarders) {
-            completionService.submit(ruleForwarder);
+        if (ruleModelForwarders.isEmpty() || Thread.currentThread().isInterrupted()) {
+            return;
         }
 
-            // Build and send an Event.
-        tracker.send(new HitBuilders.EventBuilder()
-                .setCategory(CATEGORY_FORWARDING)
-                .setAction(ACTION_START_FORWARDING)
-                .setLabel(ruleModels.size() + " rules")
-                .build());
+        ExecutorService workers = Executors.newFixedThreadPool(ruleModelForwarders.size());
+        try {
+            CompletionService<Void> completionService = new ExecutorCompletionService<>(workers);
+            for (Forwarder ruleForwarder : ruleModelForwarders) {
+                if (Thread.interrupted()) {
+                    throw new InterruptedException();
+                }
+                completionService.submit(ruleForwarder);
+            }
 
+            tracker.send(new HitBuilders.EventBuilder()
+                    .setCategory(CATEGORY_FORWARDING)
+                    .setAction(ACTION_START_FORWARDING)
+                    .setLabel(ruleModels.size() + " rules")
+                    .build());
 
-        Future<?> completedFuture;
-
-        // loop through each callback, and handle an exception
-        while (remainingFutures > 0 && runService) {
-
-            // block until a callable completes
-            try {
-                completedFuture = completionService.take();
-                remainingFutures--;
-
-                completedFuture.get();
-            } catch (ExecutionException e) {
-                Throwable cause = e.getCause();
-
-                Log.e(TAG, "Error when forwarding port.", e);
-                localIntent =
-                        new Intent(BROADCAST_ACTION)
-                                // Puts the status into the Intent
-                                .putExtra(PORT_FORWARD_SERVICE_ERROR_MESSAGE, e.getCause().getMessage());
-                // Broadcasts the Intent to receivers in this app.
-                LocalBroadcastManager.getInstance(this).sendBroadcast(localIntent);
-
-                break;
-            } catch (InterruptedException e) {
-                e.printStackTrace();
+            for (int remaining = ruleModelForwarders.size(); remaining > 0; remaining--) {
+                completionService.take().get();
+            }
+        } catch (ExecutionException e) {
+            Log.e(TAG, "Error when forwarding port.", e);
+            broadcastForwardingError(e.getCause().getMessage());
+        } finally {
+            workers.shutdownNow();
+            if (!workers.awaitTermination(10, TimeUnit.SECONDS)) {
+                Log.e(TAG, "Forwarding workers did not terminate");
             }
         }
     }
@@ -305,110 +366,68 @@ public class ForwardingService extends IntentService {
 
     @Override
     public void onTaskRemoved(Intent rootIntent) {
+        scheduleRecoveryChecks(5);
         super.onTaskRemoved(rootIntent);
-        Log.i(TAG, "onTaskRemoved: called");
-
-        // Build and send an Event.
-        tracker.send(new HitBuilders.EventBuilder()
-                .setCategory(CATEGORY_FORWARDING)
-                .setAction(ACTION_STOP_FORWARDING)
-                .setLabel("Task Removed")
-                .build());
-
-        this.onDestroy();
     }
 
     @Override
     public void onDestroy() {
-        super.onDestroy();
-        runService = false;
-
-        // Reject any new tasks
-        executorService.shutdown();
-
-        try {
-            // Shutdown any existing tasks
-            executorService.shutdownNow();
-            if (!executorService.awaitTermination(10, TimeUnit.SECONDS)) {
-                Log.e(TAG, "onDestroy: Pool did not terminate");
-            }
-        } catch (InterruptedException ie) {
-            // (Re-)Cancel if current thread also interrupted
-            executorService.shutdownNow();
-            // Preserve interrupt status
-            Thread.currentThread().interrupt();
+        if (forwardingTask != null) {
+            forwardingTask.cancel(true);
+            forwardingTask = null;
         }
-
         ForwardingManager.getInstance().disableForwarding();
+        broadcastForwardingState();
 
-        hideForwardingEnabledNotification();
+        if (wakeLock != null && wakeLock.isHeld()) {
+            wakeLock.release();
+        }
+        stopForeground(true);
+        scheduleRecoveryChecks(2);
 
-        //update the main activity
-        Intent localIntent =
-                new Intent(BROADCAST_ACTION)
-                        // Puts the status into the Intent
-                        .putExtra(PORT_FORWARD_SERVICE_STATE, ForwardingManager.getInstance().isEnabled());
-        // Broadcasts the Intent to receivers in this app.
-        LocalBroadcastManager.getInstance(this).sendBroadcast(localIntent);
-
-        wakeLock.release();
-
-        // Build and send an Event.
         tracker.send(new HitBuilders.EventBuilder()
                 .setCategory(CATEGORY_FORWARDING)
                 .setAction(ACTION_STOP_FORWARDING)
                 .setLabel("Ended")
                 .build());
-        Log.i(TAG, "Ended the ForwardingService. Cleanup finished.");
+        super.onDestroy();
     }
 
-    private void hideForwardingEnabledNotification() {
-
-        NotificationManager mNotificationManager =
-                (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-
-        mNotificationManager.cancel(NOTIFICATION_ID);
+    private void broadcastForwardingState() {
+        Intent intent = new Intent(BROADCAST_ACTION)
+                .putExtra(PORT_FORWARD_SERVICE_STATE, ForwardingManager.getInstance().isEnabled());
+        LocalBroadcastManager.getInstance(this).sendBroadcast(intent);
     }
 
-    /**
-     * Construct a notification
-     */
-    private void showForwardingEnabledNotification() {
-        NotificationCompat.Builder mBuilder =
-                new NotificationCompat.Builder(this)
-                        .setSmallIcon(R.drawable.ic_fwd_24dp)
-                        .setContentTitle(getString(R.string.notification_forwarding_active_title))
-                        .setContentText(getString(R.string.notification_forwarding_touch_disable_text));
+    private void broadcastForwardingError(String message) {
+        Intent intent = new Intent(BROADCAST_ACTION)
+                .putExtra(PORT_FORWARD_SERVICE_ERROR_MESSAGE, message);
+        LocalBroadcastManager.getInstance(this).sendBroadcast(intent);
+    }
 
-        mBuilder.setColor(ContextCompat.getColor(this, R.color.colorPrimaryDark));
+    private Notification buildForwardingNotification() {
+        NotificationManager notificationManager = getSystemService(NotificationManager.class);
+        notificationManager.createNotificationChannel(new NotificationChannel(
+                NOTIFICATION_CHANNEL_ID, getString(R.string.notification_forwarding_channel),
+                NotificationManager.IMPORTANCE_LOW));
 
-        // Creates an explicit intent for an Activity in your app
-        Intent resultIntent = new Intent(this, MainActivity.class);
+        PendingIntent openApp = TaskStackBuilder.create(this)
+                .addNextIntentWithParentStack(new Intent(this, MainActivity.class))
+                .getPendingIntent(0, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        PendingIntent stop = PendingIntent.getService(this, 0,
+                new Intent(this, ForwardingService.class).setAction(ACTION_STOP),
+                PendingIntent.FLAG_IMMUTABLE);
 
-        // The stack builder object will contain an artificial back stack for the
-        // started Activity.
-        // This ensures that navigating backward from the Activity leads out of
-        // your application to the Home screen.
-        TaskStackBuilder stackBuilder = TaskStackBuilder.create(this);
-
-        // Adds the back stack for the Intent (but not the Intent itself)
-        stackBuilder.addParentStack(MainActivity.class);
-
-        // Adds the Intent that starts the Activity to the top of the stack
-        stackBuilder.addNextIntent(resultIntent);
-        PendingIntent resultPendingIntent =
-                stackBuilder.getPendingIntent(
-                        0,
-                        PendingIntent.FLAG_UPDATE_CURRENT
-                );
-        mBuilder.setContentIntent(resultPendingIntent);
-        NotificationManager mNotificationManager =
-                (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-
-        Notification notification = mBuilder.build();
-        notification.flags = Notification.FLAG_NO_CLEAR | Notification.FLAG_ONGOING_EVENT | Notification.DEFAULT_LIGHTS;
-
-        // mId allows you to update the notification later on.
-        mNotificationManager.notify(NOTIFICATION_ID, notification);
+        return new NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_fwd_24dp)
+                .setContentTitle(getString(R.string.notification_forwarding_active_title))
+                .setContentText(getString(R.string.notification_forwarding_touch_disable_text))
+                .setContentIntent(openApp)
+                .addAction(android.R.drawable.ic_menu_close_clear_cancel,
+                        getString(R.string.action_stop_forwarding), stop)
+                .setColor(ContextCompat.getColor(this, R.color.colorPrimaryDark))
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .setOngoing(true)
+                .build();
     }
 }

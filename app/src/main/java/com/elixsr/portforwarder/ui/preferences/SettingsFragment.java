@@ -18,6 +18,7 @@
 
 package com.elixsr.portforwarder.ui.preferences;
 
+import android.content.ActivityNotFoundException;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -25,13 +26,16 @@ import android.content.pm.PackageManager;
 import android.database.sqlite.SQLiteDatabase;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.PowerManager;
 import android.preference.Preference;
 import android.preference.PreferenceFragment;
-import android.support.v4.content.FileProvider;
-import android.support.v4.content.LocalBroadcastManager;
-import android.support.v7.app.AlertDialog;
+import android.provider.Settings;
 import android.util.Log;
 import android.widget.Toast;
+
+import androidx.appcompat.app.AlertDialog;
+import androidx.core.content.FileProvider;
+import androidx.localbroadcastmanager.content.LocalBroadcastManager;
 
 import com.elixsr.portforwarder.FwdApplication;
 import com.elixsr.portforwarder.R;
@@ -94,11 +98,18 @@ public class SettingsFragment extends PreferenceFragment {
     private Gson gson;
     private RuleDao ruleDao;
     private Toast toast;
+    private Preference batteryOptimization;
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         addPreferencesFromResource(R.xml.preferences);
+
+        batteryOptimization = findPreference("pref_forwarding_battery_optimization");
+        batteryOptimization.setOnPreferenceClickListener(preference -> {
+            openBatteryOptimizationSettings();
+            return true;
+        });
 
         ruleDao = new RuleDao(new RuleDbHelper(getActivity()));
 
@@ -280,6 +291,39 @@ public class SettingsFragment extends PreferenceFragment {
             versionName = versionName + "not found";
         }
         versionNamePreference.setTitle(versionName);
+    }
+
+    private boolean isBatteryOptimizationExempt() {
+        return getActivity().getSystemService(PowerManager.class)
+                .isIgnoringBatteryOptimizations(getActivity().getPackageName());
+    }
+
+    private void openBatteryOptimizationSettings() {
+        if (!isBatteryOptimizationExempt()) {
+            Intent request = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.fromParts("package", getActivity().getPackageName(), null));
+            try {
+                startActivity(request);
+                return;
+            } catch (ActivityNotFoundException | SecurityException e) {
+                Log.i(TAG, "Direct battery optimization request unavailable", e);
+            }
+        }
+
+        try {
+            startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+        } catch (ActivityNotFoundException e) {
+            startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.fromParts("package", getActivity().getPackageName(), null)));
+        }
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        batteryOptimization.setSummary(isBatteryOptimizationExempt()
+                ? R.string.pref_forwarding_battery_optimization_exempt
+                : R.string.pref_forwarding_battery_optimization_summary);
     }
 
     @Override

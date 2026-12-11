@@ -19,19 +19,14 @@
 package com.elixsr.portforwarder;
 
 import android.app.Application;
-import android.content.Intent;
-import android.support.multidex.MultiDexApplication;
-import android.util.Log;
 
-import com.elixsr.portforwarder.forwarding.ForwardingService;
 import com.google.android.gms.analytics.GoogleAnalytics;
-import com.google.android.gms.analytics.Logger;
 import com.google.android.gms.analytics.Tracker;
 
 /**
  * Created by Niall McShane on 13/03/2016.
  */
-public class FwdApplication extends MultiDexApplication {
+public class FwdApplication extends Application {
 
     private static final String TAG = "FwdApplication";
     private Tracker mTracker;

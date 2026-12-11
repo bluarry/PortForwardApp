@@ -25,13 +25,13 @@ import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.preference.PreferenceManager;
-import android.support.design.widget.CoordinatorLayout;
-import android.support.design.widget.FloatingActionButton;
-import android.support.design.widget.Snackbar;
-import android.support.percent.PercentRelativeLayout;
-import android.support.v4.content.LocalBroadcastManager;
-import android.support.v7.widget.LinearLayoutManager;
-import android.support.v7.widget.RecyclerView;
+import androidx.coordinatorlayout.widget.CoordinatorLayout;
+import androidx.localbroadcastmanager.content.LocalBroadcastManager;
+import androidx.percentlayout.widget.PercentRelativeLayout;
+import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
+import com.google.android.material.floatingactionbutton.FloatingActionButton;
+import com.google.android.material.snackbar.Snackbar;
 import android.util.Log;
 import android.view.View;
 import android.view.Menu;
@@ -71,10 +71,11 @@ public class MainActivity extends BaseActivity {
 
 
     private ForwardingManager forwardingManager;
+    private final ForwardingServiceResponseReceiver forwardingServiceResponseReceiver =
+            new ForwardingServiceResponseReceiver();
     private CoordinatorLayout coordinatorLayout;
     private FloatingActionButton fab;
 
-    private Intent forwardingServiceIntent;
     private RuleDao ruleDao;
     private PercentRelativeLayout mRuleListEmptyView;
     private Tracker tracker;
@@ -144,7 +145,6 @@ public class MainActivity extends BaseActivity {
         coordinatorLayout = (CoordinatorLayout) findViewById(R.id.main_coordinator_layout);
 
 
-        forwardingServiceIntent = new Intent(this, ForwardingService.class);
 
 
         /*
@@ -154,10 +154,6 @@ public class MainActivity extends BaseActivity {
         // Handle intents
         IntentFilter mStatusIntentFilter = new IntentFilter(
                 ForwardingService.BROADCAST_ACTION);
-
-        // Instantiates a new ForwardingServiceResponseReceiver
-        ForwardingServiceResponseReceiver forwardingServiceResponseReceiver =
-                new ForwardingServiceResponseReceiver();
 
         // Registers the ForwardingServiceResponseReceiver and its intent filters
         LocalBroadcastManager.getInstance(this).registerReceiver(
@@ -256,14 +252,14 @@ public class MainActivity extends BaseActivity {
 
             fab.hide();
 
-            startService(forwardingServiceIntent);
+            ForwardingService.startForwarding(this);
         } else {
             // Stop forwarding
             fab.show();
 
             Snackbar.make(this.coordinatorLayout, R.string.snackbar_port_forwarding_stopped_text, Snackbar.LENGTH_LONG).show();
 
-            stopService(forwardingServiceIntent);
+            ForwardingService.stopForwarding(this);
         }
 
         Log.i(TAG, "Forwarding Enabled: " + forwardingManager.isEnabled());
@@ -288,13 +284,11 @@ public class MainActivity extends BaseActivity {
 
     @Override
     protected void onDestroy() {
+        LocalBroadcastManager.getInstance(this).unregisterReceiver(forwardingServiceResponseReceiver);
         super.onDestroy();
-
-        // stopService(forwardingServiceIntent);
-        Log.i(TAG, "Destroyed");
     }
 
-    // Broadcast receiver for receiving status updates from the IntentService
+    // Broadcast receiver for forwarding status updates
     private class ForwardingServiceResponseReceiver extends BroadcastReceiver {
         // Prevents instantiation
         private ForwardingServiceResponseReceiver() {
@@ -309,7 +303,11 @@ public class MainActivity extends BaseActivity {
 
             if (intent.getExtras().containsKey(ForwardingService.PORT_FORWARD_SERVICE_STATE)) {
                 Log.i(TAG, "Response from ForwardingService, Forwarding status has changed.");
-                Log.i(TAG, "Forwarding status has changed to " + String.valueOf(intent.getExtras().getBoolean(ForwardingService.PORT_FORWARD_SERVICE_STATE)));
+                if (forwardingManager.isEnabled()) {
+                    fab.hide();
+                } else {
+                    fab.show();
+                }
                 invalidateOptionsMenu();
             }
 
@@ -318,7 +316,6 @@ public class MainActivity extends BaseActivity {
                 Toast.makeText(context, intent.getExtras().getString(ForwardingService.PORT_FORWARD_SERVICE_ERROR_MESSAGE),
                         Toast.LENGTH_SHORT).show();
                 Snackbar.make(coordinatorLayout, R.string.snackbar_port_forwarding_stopped_text, Snackbar.LENGTH_SHORT).show();
-                fab.show();
 
             }
         }

@@ -27,8 +27,6 @@ import java.net.InetSocketAddress;
 import com.elixsr.portforwarder.models.RuleModel;
 import com.elixsr.portforwarder.db.RuleContract;
 
-import static com.facebook.GraphRequest.TAG;
-
 /**
  * The {@link RuleModel} class provides static objects and methods related to rules.
  * <p>
@@ -37,6 +35,7 @@ import static com.facebook.GraphRequest.TAG;
  */
 public class RuleHelper {
 
+    private static final String TAG = "RuleHelper";
     public static final String RULE_MODEL_ID = "RuleModelId";
 
     /**

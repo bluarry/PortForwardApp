@@ -1,5 +1,26 @@
 # Fwd: the port forwarding app
 
+## Building and releasing
+
+Use JDK 24.0.2+12 and Android SDK 35. Gradle compiles Java sources to Java 17 bytecode.
+
+```sh
+bash ./gradlew :app:testDebugUnitTest :app:assembleDebug
+```
+
+GitHub Actions runs the unit tests and builds a debug APK on pushes to `master` and pull requests. A version tag such as `v1.5.2` builds, signs and publishes a release APK and its SHA-256 checksum. Tags with a suffix such as `v1.5.2-rc.1` publish a prerelease.
+
+Set these GitHub Actions repository secrets before tagging a release.
+
+| Secret | Value |
+| --- | --- |
+| `ANDROID_KEYSTORE_BASE64` | Base64 encoding of the release keystore |
+| `ANDROID_KEYSTORE_PASSWORD` | Keystore password |
+| `ANDROID_KEY_ALIAS` | Release key alias |
+| `ANDROID_KEY_PASSWORD` | Release key password |
+
+Use the original release signing key for upgrades of existing installations. Update `app/version.properties` before tagging a new release.
+
 ![Fwd icon](app/src/main/res/mipmap-xxxhdpi/ic_launcher.png)
 
 *Fwd: the port forwarding app* allows you to use your Android device's network interfaces to forward ports over a tethered connection, perfect for hosting servers or opening your NAT type for gaming. Fwd is  designed to facilitate easy and accessible port forwarding from your Android device. 
