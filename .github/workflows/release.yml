@@ -33,10 +33,18 @@ jobs:
           java-version: '24.0.2+12'
       - uses: android-actions/setup-android@v3
         with:
-          packages: 'platforms;android-35 build-tools;34.0.0'
+          packages: 'platforms;android-35 build-tools;34.0.0 ndk;28.2.13676358'
       - uses: gradle/actions/setup-gradle@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.35.7'
+          cache: true
       - name: Test and build release APK
-        run: bash ./gradlew :app:testDebugUnitTest :app:assembleRelease --no-daemon
+        run: |
+          flutter pub get
+          flutter test
+          flutter build apk --release --no-pub
+          bash android/gradlew -p android :app:testDebugUnitTest --no-daemon
       - name: Sign and verify APK
         env:
           TAG: ${{ github.ref_name }}
@@ -47,7 +55,7 @@ jobs:
         run: |
           for var in KEYSTORE_BASE64 STORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
             if [[ -z "${!var}" ]]; then
-              echo "::error::Missing the GitHub Actions secret for $var. See README.md."
+              echo "::error::Missing the GitHub Actions signing secret for $var."
               exit 1
             fi
           done
@@ -57,7 +65,7 @@ jobs:
           apk_tools="${ANDROID_HOME}/build-tools/34.0.0"
           apk="PortForwardApp-${TAG}.apk"
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$tmp/signing.keystore"
-          "$apk_tools/zipalign" -f 4 app/build/outputs/apk/release/app-release-unsigned.apk "$tmp/aligned.apk"
+          "$apk_tools/zipalign" -f 4 build/app/outputs/apk/release/app-release-unsigned.apk "$tmp/aligned.apk"
           "$apk_tools/apksigner" sign --ks "$tmp/signing.keystore" --ks-key-alias "$KEY_ALIAS" \
             --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD --out "$apk" "$tmp/aligned.apk"
           "$apk_tools/apksigner" verify --verbose "$apk"

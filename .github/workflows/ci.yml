@@ -21,12 +21,21 @@ jobs:
           java-version: '24.0.2+12'
       - uses: android-actions/setup-android@v3
         with:
-          packages: 'platforms;android-35 build-tools;34.0.0'
+          packages: 'platforms;android-35 build-tools;34.0.0 ndk;28.2.13676358'
       - uses: gradle/actions/setup-gradle@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.35.7'
+          cache: true
       - name: Test and build
-        run: bash ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test
+          flutter build apk --debug --no-pub
+          bash android/gradlew -p android :app:testDebugUnitTest --no-daemon
       - uses: actions/upload-artifact@v4
         with:
           name: PortForwardApp-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: build/app/outputs/flutter-apk/app-debug.apk
           if-no-files-found: error

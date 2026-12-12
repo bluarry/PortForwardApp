@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">端口转发</string>
+    <string name="notification_forwarding_channel">端口转发</string>
+    <string name="notification_forwarding_active_title">端口转发正在运行</string>
+    <string name="notification_forwarding_touch_disable_text">轻触打开应用</string>
+    <string name="action_stop_forwarding">停止转发</string>
+    <string name="start_rule_error_message">规则「%1$s」无法启动，请检查监听 IP 是否属于本机。</string>
+    <string name="forwarding_error">转发已停止，请检查监听地址和端口是否可用。</string>
+</resources>

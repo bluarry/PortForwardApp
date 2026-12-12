@@ -9,29 +9,36 @@ For example, forward TCP port `8080` on the phone's hotspot interface to `192.16
 ## Features
 
 - **TCP and UDP forwarding** on the same rule or on separate rules.
-- **Configurable listeners** with a network interface, local port, destination IP and destination port.
+- **Manual listener addresses** with a local IP and port and a destination IP and port. Use `0.0.0.0` to listen on all local IPv4 addresses.
 - **Rule management** for creating, editing, enabling, disabling and deleting rules, with an option to clear all rules.
 - **Background forwarding and recovery** through an Android foreground service, with a persistent notification and a Stop action.
 - **Optional start on boot** and **JSON import and export** for rule backups and sharing.
 
 ## Quick start
 
-1. Create a rule and select the listening interface, protocol and port. Enter the destination IP and port. Make sure the Android device can reach the destination.
-2. Enable the rule and tap **Start**. Once the forwarding notification appears, connect to the Android device's IP on the selected interface and port.
-3. Tap **Stop** in the app or notification to stop forwarding.
+1. Create a rule and enter the listener IP, port, protocol, and destination IP and port. Make sure the Android device can reach the destination.
+2. Enable the rule and tap **开始转发** (Start forwarding). Once the notification appears, connect to the Android device at the listener IP and port. If the rule uses `0.0.0.0`, connect to an actual reachable IP of the device.
+3. Tap **停止转发** (Stop forwarding) in the app or notification.
 
-Android's deep idle mode can restrict background network access. For extended screen-off forwarding, use **Settings → Battery optimization** to request an exemption. Public internet access also depends on upstream routing, firewalls and your carrier.
+Android's deep idle mode can restrict background network access. For extended screen-off forwarding, use **设置 → 电池优化** (Settings → Battery optimization) to request an exemption. Public internet access also depends on upstream routing, firewalls and your carrier.
 
 ## Download and build
 
 This repository's builds require **Android 10 (API 29) or later**. See [GitHub Releases](https://github.com/bluarry/PortForwardApp/releases) for published versions or a successful [Android CI run](https://github.com/bluarry/PortForwardApp/actions/workflows/ci.yml) for a debug APK.
 
-Use JDK 24.0.2+12 and Android SDK 35. Java source is compiled to Java 17 bytecode.
+Use Flutter 3.35.7, JDK 24.0.2+12 and Android SDK 35. Native Java source is compiled to Java 17 bytecode.
 
 ```sh
-bash ./gradlew :app:testDebugUnitTest :app:assembleDebug
+flutter pub get
+flutter test
+flutter build apk --debug
+bash android/gradlew -p android :app:testDebugUnitTest
 ```
 
-See the [build and release instructions](README.md#构建与发布) for tag conventions and release signing.
+## Project origins and acknowledgments
 
-Fwd originated as an open-source app by Elixsr and is licensed under the [GNU GPL v3](LICENSE.txt).
+PortForwardApp is based on Fwd, an Android port forwarding app developed by Elixsr. Thanks to Elixsr and all upstream contributors for building and open-sourcing the app. [Upstream FwdPortForwardingApp repository](https://github.com/elixsr/FwdPortForwardingApp)
+
+## License
+
+This project is licensed under the [GNU GPL v3](LICENSE.txt).

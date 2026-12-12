@@ -1,0 +1,48 @@
+plugins {
+    id 'com.android.application'
+    id 'dev.flutter.flutter-gradle-plugin'
+}
+
+def versionProps = new Properties()
+file('version.properties').withInputStream { versionProps.load(it) }
+
+android {
+    namespace 'com.elixsr.portforwarder'
+    compileSdk 35
+    ndkVersion '28.2.13676358'
+
+    defaultConfig {
+        applicationId 'com.elixsr.portforwarder'
+        minSdk 29
+        targetSdk 29
+        versionCode versionProps['VERSION_CODE'].toInteger()
+        versionName "1.5.${versionProps['VERSION_PATCH']} (${versionProps['VERSION_BUILD']})"
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    testOptions {
+        unitTests.includeAndroidResources = true
+        if (System.getenv('GITHUB_ACTIONS') == 'true') {
+            unitTests.all {
+                systemProperty 'robolectric.dependency.repo.url',
+                        'https://maven-central.storage-download.googleapis.com/maven2'
+            }
+        }
+    }
+}
+
+flutter {
+    source '../..'
+}
+
+dependencies {
+    implementation 'androidx.core:core:1.13.1'
+    implementation 'androidx.localbroadcastmanager:localbroadcastmanager:1.1.0'
+    testImplementation 'junit:junit:4.12'
+    testImplementation 'org.robolectric:robolectric:4.13'
+    testImplementation platform('org.ow2.asm:asm-bom:9.8')
+}
