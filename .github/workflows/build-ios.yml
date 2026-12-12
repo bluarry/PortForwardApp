@@ -1,0 +1,48 @@
+name: Build unsigned iOS IPA
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.35.7'
+          cache: true
+      - name: Build unsigned iOS app
+        run: |
+          xcodebuild -version
+          flutter pub get
+          version_file=android/app/version.properties
+          patch="$(sed -n 's/^VERSION_PATCH=//p' "$version_file" | tr -d '\r')"
+          build="$(sed -n 's/^VERSION_CODE=//p' "$version_file" | tr -d '\r')"
+          flutter build ios --release --no-codesign --no-pub \
+            --build-name "1.5.$patch" --build-number "$build"
+      - name: Package and inspect IPA
+        run: |
+          app=build/ios/iphoneos/Runner.app
+          test -f "$app/Runner"
+          test ! -e "$app/embedded.mobileprovision"
+          if codesign -dv "$app" 2>/dev/null; then
+            codesign --remove-signature "$app"
+          fi
+          stage="$(mktemp -d)"
+          mkdir "$stage/Payload"
+          ditto "$app" "$stage/Payload/Runner.app"
+          ipa="$PWD/PortForwardApp-ios-unsigned.ipa"
+          ditto -c -k --keepParent "$stage/Payload" "$ipa"
+          unzip -tq "$ipa"
+          plutil -extract CFBundleIdentifier raw "$app/Info.plist"
+          plutil -extract CFBundleShortVersionString raw "$app/Info.plist"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PortForwardApp-ios-unsigned
+          path: PortForwardApp-ios-unsigned.ipa
+          if-no-files-found: error

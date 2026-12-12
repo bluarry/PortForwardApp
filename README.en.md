@@ -24,7 +24,7 @@ Android's deep idle mode can restrict background network access. For extended sc
 
 ## Download and build
 
-This repository's builds require **Android 10 (API 29) or later**. See [GitHub Releases](https://github.com/bluarry/PortForwardApp/releases) for published versions or a successful [Android CI run](https://github.com/bluarry/PortForwardApp/actions/workflows/ci.yml) for a debug APK.
+**Android 10 (API 29) or later** supports signed APK builds and background forwarding. **iOS 14 or later** has an unsigned IPA that requires signing before installation. Allow Local Network access and keep the iOS app in the foreground while forwarding. Locking the screen or switching apps stops forwarding. [GitHub Releases](https://github.com/bluarry/PortForwardApp/releases)
 
 Use Flutter 3.35.7, JDK 24.0.2+12 and Android SDK 35. Native Java source is compiled to Java 17 bytecode.
 

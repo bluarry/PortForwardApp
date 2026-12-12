@@ -39,3 +39,5 @@ jobs:
           name: PortForwardApp-debug
           path: build/app/outputs/flutter-apk/app-debug.apk
           if-no-files-found: error
+  ios:
+    uses: ./.github/workflows/build-ios.yml

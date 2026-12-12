@@ -27,7 +27,10 @@ Android 深度休眠可能限制后台网络。需要长时间锁屏运行时，
 
 ## 下载与兼容性
 
-本仓库的构建支持 **Android 10（API 29）及以上**。发布版本可在 [GitHub Releases](https://github.com/bluarry/PortForwardApp/releases) 查看，调试 APK 可在成功的 [Android CI](https://github.com/bluarry/PortForwardApp/actions/workflows/ci.yml) 运行中下载。
+- **Android 10（API 29）及以上**支持签名 APK 和后台转发。调试 APK 可在成功的 [CI 运行](https://github.com/bluarry/PortForwardApp/actions/workflows/ci.yml) 中下载。
+- **iOS 14 及以上**提供未签名 IPA，需要自行签名后安装。首次使用时允许「本地网络」权限。请保持应用在前台，切出应用或锁屏会停止转发。
+
+两个平台的发布文件和 SHA-256 校验值均可在 [GitHub Releases](https://github.com/bluarry/PortForwardApp/releases) 查看。
 
 ## 项目来源与致谢
 

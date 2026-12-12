@@ -5,7 +5,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
+import 'ios_forwarding.dart';
+
 const _android = MethodChannel('port_forward/android');
+final _ios = Platform.isIOS ? IosForwarding() : null;
+
+Future<T?> _invoke<T>(String method, [Object? arguments]) =>
+    _ios?.invoke<T>(method, arguments) ??
+    _android.invokeMethod<T>(method, arguments);
 
 void main() => runApp(const ForwardingApp());
 
@@ -44,6 +51,12 @@ class _ForwardingAppState extends State<ForwardingApp>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      _ios?.setForeground(false);
+      if (_ios != null && mounted) setState(() => _running = false);
+    }
+    if (state == AppLifecycleState.resumed) _ios?.setForeground(true);
     if (state == AppLifecycleState.resumed && !_busy) {
       _refresh().catchError((Object error) => _showError(error));
     }
@@ -71,8 +84,9 @@ class _ForwardingAppState extends State<ForwardingApp>
   }
 
   Future<void> _refresh() async {
-    final data = await _android.invokeMapMethod<String, Object?>('snapshot');
-    if (!mounted || data == null) return;
+    final snapshot = await _invoke<Map<Object?, Object?>>('snapshot');
+    if (!mounted || snapshot == null) return;
+    final data = Map<String, Object?>.from(snapshot);
     setState(() {
       _rules = (data['rules'] as List)
           .map((entry) => Map<String, Object?>.from(entry as Map))
@@ -128,10 +142,7 @@ class _ForwardingAppState extends State<ForwardingApp>
     );
     if (confirmed == true && mounted) {
       await _perform(
-        () => _android.invokeMethod<void>(
-          rule == null ? 'clear' : 'delete',
-          rule?['id'],
-        ),
+        () => _invoke<void>(rule == null ? 'clear' : 'delete', rule?['id']),
       );
     }
   }
@@ -155,7 +166,7 @@ class _ForwardingAppState extends State<ForwardingApp>
   }
 
   Future<void> _import() => _perform(() async {
-    final source = await _android.invokeMethod<String>('pickImport');
+    final source = await _invoke<String>('pickImport');
     if (source == null) return;
     late final List<Map<String, Object?>> entries;
     try {
@@ -169,7 +180,7 @@ class _ForwardingAppState extends State<ForwardingApp>
         message: '文件格式无效，请选择转发规则的 JSON 备份。',
       );
     }
-    final count = await _android.invokeMethod<int>('importRules', entries);
+    final count = await _invoke<int>('importRules', entries);
     _notify('已导入 ${count ?? 0} 条规则。缺少监听 IP 的旧规则需手动补填。');
   });
 
@@ -182,7 +193,7 @@ class _ForwardingAppState extends State<ForwardingApp>
         )
         .toList();
     final content = const JsonEncoder.withIndent('  ').convert({'rules': rows});
-    final success = await _android.invokeMethod<bool>('pickExport', content);
+    final success = await _invoke<bool>('pickExport', content);
     if (success == true) _notify('规则已导出。');
   });
 
@@ -249,6 +260,8 @@ class _ForwardingAppState extends State<ForwardingApp>
                         ),
                         const SizedBox(height: 4),
                         Text('已启用 $enabledCount 条规则'),
+                        if (_ios != null)
+                          const Text('iOS 上请保持应用在前台。切出应用或锁屏会停止转发。'),
                         const SizedBox(height: 12),
                         FilledButton.icon(
                           onPressed:
@@ -257,10 +270,9 @@ class _ForwardingAppState extends State<ForwardingApp>
                                   (!_running && enabledCount == 0)
                               ? null
                               : () => _perform(() async {
-                                  final running = await _android
-                                      .invokeMethod<bool>(
-                                        _running ? 'stop' : 'start',
-                                      );
+                                  final running = await _invoke<bool>(
+                                    _running ? 'stop' : 'start',
+                                  );
                                   if (mounted && running != null)
                                     setState(() => _running = running);
                                 }),
@@ -329,7 +341,7 @@ class _ForwardingAppState extends State<ForwardingApp>
               onChanged:
                   canEdit && (listenIp.isNotEmpty || rule['enabled'] == true)
                   ? (value) => _perform(
-                      () => _android.invokeMethod<void>('enable', {
+                      () => _invoke<void>('enable', {
                         'id': rule['id'],
                         'enabled': value,
                       }),
@@ -370,43 +382,39 @@ class _ForwardingAppState extends State<ForwardingApp>
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text('设置', style: Theme.of(context).textTheme.headlineSmall),
-                  SwitchListTile(
-                    title: const Text('开机启动转发'),
-                    value: _startOnBoot,
-                    onChanged: (value) async {
-                      await _perform(
-                        () => _android.invokeMethod<void>(
-                          'setStartOnBoot',
-                          value,
-                        ),
-                      );
-                      if (context.mounted) refreshSheet(() {});
-                    },
-                  ),
+                  if (_ios == null)
+                    SwitchListTile(
+                      title: const Text('开机启动转发'),
+                      value: _startOnBoot,
+                      onChanged: (value) async {
+                        await _perform(
+                          () => _invoke<void>('setStartOnBoot', value),
+                        );
+                        if (context.mounted) refreshSheet(() {});
+                      },
+                    ),
                   SwitchListTile(
                     title: const Text('深色模式'),
                     value: _dark,
                     onChanged: (value) async {
                       await _perform(
-                        () =>
-                            _android.invokeMethod<void>('setDarkTheme', value),
+                        () => _invoke<void>('setDarkTheme', value),
                       );
                       if (context.mounted) refreshSheet(() {});
                     },
                   ),
-                  ListTile(
-                    leading: const Icon(Icons.battery_saver_outlined),
-                    title: const Text('电池优化'),
-                    subtitle: Text(
-                      _batteryExempt ? '已允许后台运行' : '长时间锁屏可申请电池优化豁免',
+                  if (_ios == null)
+                    ListTile(
+                      leading: const Icon(Icons.battery_saver_outlined),
+                      title: const Text('电池优化'),
+                      subtitle: Text(
+                        _batteryExempt ? '已允许后台运行' : '长时间锁屏可申请电池优化豁免',
+                      ),
+                      onTap: () {
+                        Navigator.pop(sheet);
+                        _perform(() => _invoke<void>('batterySettings'));
+                      },
                     ),
-                    onTap: () {
-                      Navigator.pop(sheet);
-                      _perform(
-                        () => _android.invokeMethod<void>('batterySettings'),
-                      );
-                    },
-                  ),
                   ListTile(
                     leading: const Icon(Icons.file_open_outlined),
                     title: const Text('导入规则'),
@@ -519,7 +527,7 @@ class _RuleEditorState extends State<_RuleEditor> {
       _error = null;
     });
     try {
-      await _android.invokeMethod<void>('save', {
+      await _invoke<void>('save', {
         'id': widget.rule?['id'],
         'name': _name.text.trim(),
         'listenIp': _listenIp.text.trim(),

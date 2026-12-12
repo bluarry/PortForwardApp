@@ -1,4 +1,4 @@
-name: Publish Android release
+name: Publish Android and iOS release
 
 on:
   push:
@@ -12,11 +12,9 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
+  android:
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v4
       - name: Validate release tag
@@ -25,6 +23,11 @@ jobs:
         run: |
           if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
             echo "::error::Use a tag such as v1.5.2 or v1.5.2-rc.1"
+            exit 1
+          fi
+          patch="$(sed -n 's/^VERSION_PATCH=//p' android/app/version.properties | tr -d '\r')"
+          if [[ "${TAG%%-*}" != "v1.5.$patch" ]]; then
+            echo "::error::Version tag must match android/app/version.properties."
             exit 1
           fi
       - uses: actions/setup-java@v4
@@ -70,14 +73,38 @@ jobs:
             --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD --out "$apk" "$tmp/aligned.apk"
           "$apk_tools/apksigner" verify --verbose "$apk"
           sha256sum "$apk" > "$apk.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PortForwardApp-android-release
+          path: PortForwardApp-*.apk*
+          if-no-files-found: error
+  ios:
+    uses: ./.github/workflows/build-ios.yml
+  publish:
+    needs: [android, ios]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: PortForwardApp-android-release
+      - uses: actions/download-artifact@v4
+        with:
+          name: PortForwardApp-ios-unsigned
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
         run: |
           apk="PortForwardApp-${TAG}.apk"
+          ipa="PortForwardApp-${TAG}-ios-unsigned.ipa"
+          mv PortForwardApp-ios-unsigned.ipa "$ipa"
+          sha256sum -c "$apk.sha256"
+          sha256sum "$ipa" > "$ipa.sha256"
           options=(--verify-tag --generate-notes)
           if [[ "$TAG" == *-* ]]; then
             options+=(--prerelease)
           fi
-          gh release create "$TAG" "$apk" "$apk.sha256" "${options[@]}"
+          gh release create "$TAG" "$apk" "$apk.sha256" "$ipa" "$ipa.sha256" --repo "$REPO" "${options[@]}"
