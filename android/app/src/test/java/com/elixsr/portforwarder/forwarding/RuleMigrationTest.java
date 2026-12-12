@@ -16,9 +16,11 @@ import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
+import org.robolectric.annotation.SQLiteMode;
 
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 29)
+@SQLiteMode(SQLiteMode.Mode.LEGACY)
 public class RuleMigrationTest {
     @Test
     public void upgradesVersionThreeAndStoresExplicitListener() throws Exception {
